@@ -36,6 +36,7 @@ int d3d_sky_seen(void);   /* dx_d3d.c */
 #define GAME_KMH        0x00849174u   /* 1 km/h, 0 MPH (menu Settings > Speed) */
 #define DEVICE_P1       0x0123A380u   /* ushort: player 1's controller (0 keyboard, 1 pad 1, ...) */
 #define KEYS_P1_KBD     0x01239DF0u   /* player 1, keyboard: ushort type (2 custom), key000..key009 */
+#define KEYS_PLAYER     0x6Eu         /* the next player's (0x407A9E: 0x6E bytes a player) */
 #define CMD_EXIT_GAME   0x9C44u
 
 /* The pad drives as on the consoles (Xbox 360 layout: RT / A accelerate,
@@ -53,34 +54,43 @@ static uint32_t mode(void) { return G32(GAME_MODE); }
 static int in_main_menu(void) { return mode() == MODE_MAIN_MENU; }
 
 /* ---- keys -------------------------------------------------------------------- */
-/* the game's keyboard actions: key000..key008 of [InputDevice1P] (key007 /
- * key008 repeat accelerate / brake and follow them) */
-static const struct { const char *name; int index; int def; } s_act[] = {
-    { "ACCELERATE", 4, 0x58 }, { "BRAKE", 5, 0x5A }, { "STEER LEFT", 2, 0x25 }, { "STEER RIGHT", 3, 0x27 },
-    { "SHIFT UP", 0, 0x26 }, { "SHIFT DOWN", 1, 0x28 }, { "CHANGE VIEW", 6, 0x43 },
+/* the game's keyboard actions: key000..key008 of [InputDevice1P] / [InputDevice2P]
+ * (key007 / key008 repeat accelerate / brake and follow them); the defaults
+ * are the game's own (player 2: W A S D, N, B, H) */
+static const struct { const char *name; int index; int def[2]; } s_act[] = {
+    { "ACCELERATE", 4, { 0x58, 'N' } }, { "BRAKE", 5, { 0x5A, 'B' } },
+    { "STEER LEFT", 2, { 0x25, 'A' } }, { "STEER RIGHT", 3, { 0x27, 'D' } },
+    { "SHIFT UP", 0, { 0x26, 'W' } }, { "SHIFT DOWN", 1, { 0x28, 'S' } }, { "CHANGE VIEW", 6, { 0x43, 'H' } },
 };
 #define NACT (int)(sizeof s_act / sizeof s_act[0])
+static const char *const s_dev_sect[2] = { "InputDevice1P", "InputDevice2P" };
 
-static int game_key(int index) { return G16(KEYS_P1_KBD + 2u + 2u * (uint32_t)index); }
+static uint32_t kbd_table(int p) { return KEYS_P1_KBD + KEYS_PLAYER * (uint32_t)p; }
+static int game_key(int p, int index) { return G16(kbd_table(p) + 2u + 2u * (uint32_t)index); }
 
-static void game_key_set(int index, int vk)
+static void game_key_set(int p, int index, int vk)
 {
     char k[16], v[16];
-    G16(KEYS_P1_KBD + 2u + 2u * (uint32_t)index) = (uint16_t)vk;
+    G16(kbd_table(p) + 2u + 2u * (uint32_t)index) = (uint16_t)vk;
     snprintf(k, sizeof k, "key%03d", index);
     snprintf(v, sizeof v, "%x", vk);
-    ini_put_string("InputDevice1P", k, v, GAME_INI);
+    ini_put_string(s_dev_sect[p], k, v, GAME_INI);
 }
 
-static void act_set(int a, int vk)
+/* action a (K_KEY's arg: the action, + 16 for player 2) */
+static void act_set(int arg, int vk)
 {
-    int i = s_act[a].index, old = game_key(i);
-    if (G16(KEYS_P1_KBD) != 2) {               /* a preset: make it custom (as the dialog does) */
-        G16(KEYS_P1_KBD) = 2;
-        ini_put_string("InputDevice1P", "DeviceType0", "2", GAME_INI);
+    int p = arg >> 4, a = arg & 15;
+    int i = s_act[a].index, old = game_key(p, i);
+    if (G16(kbd_table(p)) != 2) {               /* a preset: make it custom (as the dialog does) */
+        int k;
+        for (k = 0; k < 10; k++)                 /* the preset's keys, all written out */
+            if (k != i) game_key_set(p, k, game_key(p, k));
+        G16(kbd_table(p)) = 2;
+        ini_put_string(s_dev_sect[p], "DeviceType0", "2", GAME_INI);
     }
-    game_key_set(i, vk);
-    if ((i == 4 || i == 5) && game_key(i + 3) == old) game_key_set(i + 3, vk);
+    game_key_set(p, i, vk);
+    if ((i == 4 || i == 5) && game_key(p, i + 3) == old) game_key_set(p, i + 3, vk);
 }
 
 void port_key_name(int vk, char *out, int n)
@@ -123,11 +133,8 @@ static int in_race(void) { uint32_t m = mode(); return m == 3 || m == 5 || m == 
 
 /* the controller of the player that reads joystick id (0x45B770: joystick 1
  * is player 2's when player 1 is on the keyboard) */
-static int joy_device(int id)
-{
-    int d1 = G16(DEVICE_P1), d2 = G16(DEVICE_P1 + 2u);
-    return id == 0 ? (d1 ? d1 : d2) : d2;
-}
+static int joy_player(int id) { return id == 0 && G16(DEVICE_P1) ? 0 : 1; }
+static int joy_device(int id) { return G16(DEVICE_P1 + 2u * (uint32_t)joy_player(id)); }
 
 /* The analog pad (DeviceSelect 4, "ANALOG PAD" in the options menu): the
  * game takes Y as the accelerator (up) and the brake (down) by how far it
@@ -146,10 +153,11 @@ static uint32_t analog_pad(int id, PlatJoy *j, uint32_t raw)
 {
     static const uint16_t race_tab[4] = { 0x4007, 0x4008, 0x400B, 0 };
     static const uint16_t menu_tab[4] = { 0x400A, 0x4009, 0x4007, 0x4008 };
-    int race = in_race(), i;
+    int race = in_race(), i, p = joy_player(id);
     const uint16_t *t = race ? race_tab : menu_tab;
     uint32_t b = 0;
-    for (i = 0; i < 4; i++) G16(ANALOG_KEYS + 8u * (uint32_t)id + 2u * (uint32_t)i) = t[i];
+    /* the table is the player's (0x47DB00), not the joystick's */
+    for (i = 0; i < 4; i++) G16(ANALOG_KEYS + 8u * (uint32_t)p + 2u * (uint32_t)i) = t[i];
     s_joy_swallow &= raw;
     raw &= ~s_joy_swallow;
     if (race) {
@@ -160,7 +168,7 @@ static uint32_t analog_pad(int id, PlatJoy *j, uint32_t raw)
     } else {
         if (raw & 0x01u) b |= 1u;                /* A (or RT): confirm */
         if (raw & 0x02u) b |= 2u;                /* B: back */
-        if (id == 1) {   /* player 2 has no arrow keys: d-pad / stick up and
+        if (p == 1) {    /* player 2 has no arrow keys: d-pad / stick up and
                           * down as buttons 3 / 4 (shift up = Up + R, down = Down + L) */
             int pov = j->pov;
             if ((pov >= 0 && (pov <= 4500 || pov >= 31500)) || j->y < -16384) b |= 4u;
@@ -187,7 +195,7 @@ uint32_t port_joy_buttons(int id, PlatJoy *j)
     {
         if (!in_race()) {
             b &= ~0x30u;
-            if (id == 1) {
+            if (joy_player(id) == 1) {
                 int pov = j->pov;
                 if ((pov >= 0 && (pov <= 4500 || pov >= 31500)) || j->y < -16384) b |= 0x20u;   /* up: R */
                 else if ((pov >= 13500 && pov <= 22500) || j->y > 16384) b |= 0x10u;           /* down: L */
@@ -461,10 +469,16 @@ static const item_t s_audio[] = {
 };
 #if !defined(RALLY_CONSOLE)
 static const item_t s_controls[] = {
-    { "1P CONTROLLER", K_DEVICE, 0 }, { "2P CONTROLLER", K_DEVICE, 1 },
+    { "CONTROLLER", K_DEVICE, 0 },
     { "ACCELERATE", K_KEY, 0 }, { "BRAKE", K_KEY, 1 }, { "STEER LEFT", K_KEY, 2 }, { "STEER RIGHT", K_KEY, 3 },
     { "SHIFT UP", K_KEY, 4 }, { "SHIFT DOWN", K_KEY, 5 }, { "CHANGE VIEW", K_KEY, 6 },
     { "OPTIONS MENU", K_MENUKEY, 0 }, { "RESET KEYS", K_KEYRESET, 0 }, { "BACK", K_BACK, 0 },
+};
+static const item_t s_controls2[] = {   /* player 2 (K_KEY arg + 16) */
+    { "CONTROLLER", K_DEVICE, 1 },
+    { "ACCELERATE", K_KEY, 16 }, { "BRAKE", K_KEY, 17 }, { "STEER LEFT", K_KEY, 18 }, { "STEER RIGHT", K_KEY, 19 },
+    { "SHIFT UP", K_KEY, 20 }, { "SHIFT DOWN", K_KEY, 21 }, { "CHANGE VIEW", K_KEY, 22 },
+    { "RESET KEYS", K_KEYRESET, 1 }, { "BACK", K_BACK, 0 },
 };
 #endif
 static const item_t s_about[] = {
@@ -476,12 +490,13 @@ static const struct { const char *title; const item_t *it; int n; } s_page[] = {
     { "DISPLAY", s_display, N(s_display) },
     { "AUDIO", s_audio, N(s_audio) },
 #if !defined(RALLY_CONSOLE)
-    { "CONTROLS", s_controls, N(s_controls) },
+    { "CONTROLS 1P", s_controls, N(s_controls) },
+    { "CONTROLS 2P", s_controls2, N(s_controls2) },
 #endif
     { "ABOUT", s_about, N(s_about) },
 };
 #define NPAGE N(s_page)
-#define MAXROWS 12
+#define MAXROWS 11
 
 static int s_open, s_want_open, s_sel, s_pg;
 static int s_capture = -1;            /* CONTROLS: the item waiting for a key */
@@ -509,7 +524,7 @@ static const char *item_value(const item_t *it, char *buf, int n)
     }
     case K_KEY: case K_MENUKEY:
         if (s_capture >= 0 && &s_page[s_pg].it[s_capture] == it) return "PRESS A KEY";
-        port_key_name(it->kind == K_MENUKEY ? s_menu_vk : game_key(s_act[it->arg].index), buf, n);
+        port_key_name(it->kind == K_MENUKEY ? s_menu_vk : game_key(it->arg >> 4, s_act[it->arg & 15].index), buf, n);
         return buf;
     }
     return "";
@@ -564,7 +579,6 @@ static void change(const item_t *it, int dir)
     case K_DEVICE: {   /* KEYBOARD, GAMEPAD, ANALOG PAD (DeviceSelect 0, 3, 4: console_pad_table, analog_pad) */
         static const int order[3] = { 0, 3, 4 };
         char v[8];
-        static const char *const sect[2] = { "InputDevice1P", "InputDevice2P" };
         uint32_t at = DEVICE_P1 + 2u * (uint32_t)it->arg;   /* player 2's follows player 1's */
         int cur = G16(at), k = 0, d;
         if (cur == 1) cur = 3;
@@ -572,7 +586,7 @@ static void change(const item_t *it, int dir)
         d = order[((k < 3 ? k : 0) + 3 + dir) % 3];
         G16(at) = (uint16_t)d;
         snprintf(v, sizeof v, "%d", d);
-        ini_put_string(sect[it->arg], "DeviceSelect", v, GAME_INI);
+        ini_put_string(s_dev_sect[it->arg], "DeviceSelect", v, GAME_INI);
         /* the game's controller tables follow DeviceSelect only when built:
          * at start-up, and by the Change Control dialog's OK (0x408A8B) */
         guest_call(IMGC(0x004070E0u), 0, NULL);
@@ -591,9 +605,9 @@ static void activate(const item_t *it, int index)
         break;
     case K_KEY: case K_MENUKEY: s_capture = index; s_capture_at = plat_time_us(); break;
     case K_KEYRESET: {
-        int a;
-        for (a = 0; a < NACT; a++) act_set(a, s_act[a].def);
-        s_menu_vk = 0x08;
+        int a, p = it->arg;
+        for (a = 0; a < NACT; a++) act_set(a + 16 * p, s_act[a].def[p]);
+        if (p == 0) s_menu_vk = 0x08;
         break;
     }
     case K_TEXT: break;
@@ -1123,6 +1137,16 @@ void menu_tick(void)
 {
     static uint64_t last;
     uint64_t now = plat_time_us();
+#if defined(_WIN32) && !defined(RALLY_CONSOLE)
+    /* pad 1's d-pad / START / X / Y send keys (plat_win.c) for player 1's
+     * menus: not when pad 1 is player 2's (player 1 on the keyboard: 0x45B770),
+     * whose keys they would press; the options menu still takes them */
+    plat_pad_keys(menu_is_open() || G16(DEVICE_P1) != 0);
+    {   /* player 2's pad (pad 1 with player 1 on the keyboard): START = Space */
+        int d2 = G16(DEVICE_P1 + 2u);
+        plat_pad_space(!menu_is_open() && (d2 == 1 || d2 == 3 || d2 == 4) ? (G16(DEVICE_P1) ? 1 : 0) : -1);
+    }
+#endif
     pad_input();
     if (s_want_open && now - s_want_since > 200000) {   /* nothing presented meanwhile: open anyway */
         s_want_open = 0;

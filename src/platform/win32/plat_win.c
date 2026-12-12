@@ -436,6 +436,11 @@ static const struct { WORD button; int vk; } s_padkeys[] = {
 };
 #define NPADKEYS (int)(sizeof s_padkeys / sizeof s_padkeys[0])
 static WORD s_pad_keys_held;
+static int s_pad_keys_on = 1;
+static int s_space_pad = -1, s_space_held;
+
+void plat_pad_keys(int on) { s_pad_keys_on = on; }
+void plat_pad_space(int index) { s_space_pad = index; }
 
 static void pad_keys(void)
 {
@@ -443,11 +448,20 @@ static void pad_keys(void)
     WORD b, changed;
     int i;
     xpad_get(0, &st);
-    b = (s_wnd && GetForegroundWindow() == s_wnd) ? st.pad.buttons : 0;
+    b = (s_pad_keys_on && s_wnd && GetForegroundWindow() == s_wnd) ? st.pad.buttons : 0;
     changed = b ^ s_pad_keys_held;
     for (i = 0; i < NPADKEYS; i++)
         if (changed & s_padkeys[i].button) key_push(s_padkeys[i].vk, (b & s_padkeys[i].button) != 0);
     s_pad_keys_held = b;
+    {   /* player 2's START: Space */
+        int down = 0;
+        if (s_space_pad >= 0 && s_wnd && GetForegroundWindow() == s_wnd) {
+            xpad_get(s_space_pad, &st);
+            down = (st.pad.buttons & XB_START) != 0;
+        }
+        if (down != s_space_held) key_push(0x20, down);
+        s_space_held = down;
+    }
 }
 
 static int pad_key_down(int vk)
@@ -455,7 +469,7 @@ static int pad_key_down(int vk)
     int i;
     for (i = 0; i < NPADKEYS; i++)
         if (s_padkeys[i].vk == vk && (s_pad_keys_held & s_padkeys[i].button)) return 1;
-    return 0;
+    return vk == 0x20 && s_space_held;
 }
 
 static int stick(int v)

@@ -58,6 +58,13 @@ typedef struct PlatJoy {
     int pov;                          /* hundredths of a degree, -1 = centred */
 } PlatJoy;
 void plat_joy(int index, PlatJoy *j);
+#if defined(_WIN32) && !defined(RALLY_CONSOLE)
+/* pad 1 also sends keys (d-pad = arrows, START = Enter ...): on (the default)
+ * or off (pad 1 is player 2's) */
+void plat_pad_keys(int on);
+/* the pad whose START sends Space (player 2's start), or -1 for none */
+void plat_pad_space(int index);
+#endif
 
 /* audio: the platform pulls 44100 Hz stereo s16 from this callback */
 typedef void (*PlatAudioCb)(int16_t *out, int frames);
