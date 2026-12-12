@@ -38,6 +38,13 @@ int d3d_sky_seen(void);   /* dx_d3d.c */
 #define KEYS_P1_KBD     0x01239DF0u   /* player 1, keyboard: ushort type (2 custom), key000..key009 */
 #define CMD_EXIT_GAME   0x9C44u
 
+/* The pad drives as on the consoles (Xbox 360 layout: RT / A accelerate,
+ * LT / X brake, LB / RB shift, Y view, START = Enter): the consoles and the
+ * Windows build (XInput, plat_win.c) */
+#if defined(RALLY_CONSOLE) || defined(_WIN32)
+#define RALLY_PAD_TABLE 1
+#endif
+
 #define DRAW_LEVELS 3                 /* draw distance: NORMAL (the original), FAR, FARTHEST */
 port_cfg_t g_port = { 1, 0, -1, 2 };
 static int s_menu_vk = 0x08;          /* the key that opens the menu (Backspace) */
@@ -111,11 +118,60 @@ int port_key_blocked(int vk)
     return s_swallow[vk];
 }
 
-uint32_t port_joy_buttons(int id, const PlatJoy *j)
+#if defined(RALLY_PAD_TABLE)
+static int in_race(void) { uint32_t m = mode(); return m == 3 || m == 5 || m == 7; }
+
+/* the controller of the player that reads joystick id (0x45B770: joystick 1
+ * is player 2's when player 1 is on the keyboard) */
+static int joy_device(int id)
+{
+    int d1 = G16(DEVICE_P1), d2 = G16(DEVICE_P1 + 2u);
+    return id == 0 ? (d1 ? d1 : d2) : d2;
+}
+
+/* The analog pad (DeviceSelect 4, "ANALOG PAD" in the options menu): the
+ * game takes Y as the accelerator (up) and the brake (down) by how far it
+ * is pushed (0x426E1B; the other controllers are on / off), X as the
+ * steering, and only buttons 1..4, each with an action from its own table
+ * (0x123A390, 4 words a player; 0x4007 shift up, 0x4008 shift down, 0x4009
+ * Saturn B 0x100, 0x400A Saturn A 0x400, 0x400B view: 0x47DB00). Y is the
+ * triggers (PlatJoy z: RT accelerates, LT brakes), and the four buttons are
+ * set for where the game is, so the pad keeps the gamepad's layout: in a race
+ * RB / LB shift and Y changes the view; elsewhere A confirms, B goes back
+ * (the triggers do nothing there: the game would read Y up / down as
+ * confirm / back). */
+#define ANALOG_KEYS 0x0123A390u
+
+static uint32_t analog_pad(int id, PlatJoy *j, uint32_t raw)
+{
+    static const uint16_t race_tab[4] = { 0x4007, 0x4008, 0x400B, 0 };
+    static const uint16_t menu_tab[4] = { 0x400A, 0x4009, 0, 0 };
+    int race = in_race(), i;
+    const uint16_t *t = race ? race_tab : menu_tab;
+    uint32_t b = 0;
+    for (i = 0; i < 4; i++) G16(ANALOG_KEYS + 8u * (uint32_t)id + 2u * (uint32_t)i) = t[i];
+    s_joy_swallow &= raw;
+    raw &= ~s_joy_swallow;
+    if (race) {
+        if (raw & 0x20u) b |= 1u;                /* RB: shift up */
+        if (raw & 0x10u) b |= 2u;                /* LB: shift down */
+        if (raw & 0x08u) b |= 4u;                /* Y: view */
+        j->y = j->z;
+    } else {
+        if (raw & 0x01u) b |= 1u;                /* A (or RT): confirm */
+        if (raw & 0x02u) b |= 2u;                /* B: back */
+        j->y = 0;
+    }
+    return b;
+}
+#endif
+
+uint32_t port_joy_buttons(int id, PlatJoy *j)
 {
     uint32_t b = j->buttons;
     if (menu_is_open()) return 0;
-#if defined(RALLY_CONSOLE)
+#if defined(RALLY_PAD_TABLE)
+    if (id >= 0 && id < 2 && joy_device(id) == 4) return analog_pad(id, j, b);
     /* L / R shift gears, the same bits as up / down in the game's menus
      * (its joystick input: shift up = Up + R, shift down = Down + L): only
      * in a race (modes 3, 5, 7, as the game's own input test). Player 1's
@@ -123,8 +179,7 @@ uint32_t port_joy_buttons(int id, const PlatJoy *j)
      * the car list did not move), so its d-pad up / down (or the stick) are
      * those buttons outside a race. */
     {
-        uint32_t m = mode();
-        if (m != 3 && m != 5 && m != 7) {
+        if (!in_race()) {
             b &= ~0x30u;
             if (id == 1) {
                 int pov = j->pov;
@@ -153,7 +208,7 @@ void port_save(void)
     snprintf(v, sizeof v, "%d", g_port.draw); ini_put_string("Port", "DrawDistance", v, INI);
 }
 
-#if defined(RALLY_CONSOLE)
+#if defined(RALLY_PAD_TABLE)
 /* A console drives player 1 as pad 1, with its own buttons, written to
  * RALLY.INI before the game reads it (the PC's own pad set-up may be there:
  * the game reads its pad table and the keyboard table together, and the
@@ -162,22 +217,53 @@ void port_save(void)
  * plat_x360.cpp: A B X Y LB RB Back Start on the 360):
  * shift up (R), shift down (L), accelerate (cross), brake (square), view
  * (triangle), then the menus' confirm and back (Saturn A 0x400 / B 0x100:
- * cross, circle) and start (none: START sends Enter). */
+ * cross, circle) and start (none: START sends Enter).
+ *
+ * On Windows the pad is device 3, the same buttons (key030..key039) but the
+ * steering by how far the stick is pushed: the game sets that (bit 3 of the
+ * car's input word, 0x458257) only for the controllers it files as
+ * joysticks (0x84D510 = 1: devices 3, 4, 5, 0x40743E), not for device 1
+ * (0x84D510 = 2, 0x407228). Player 1 keeps the controller chosen in the
+ * options menu (KEYBOARD / GAMEPAD / ANALOG PAD), a GAMEPAD saved as device
+ * 1 becoming 3. */
 static void console_pad_table(void)
 {
     static const uint16_t keys[10] = { 0x8008, 0x8007, 0x8003, 0x8005, 0x8006, 0x8003, 0x8004, 0, 0, 0 };
     static const char *const sect[2] = { "InputDevice1P", "InputDevice2P" };
     char k[16], v[16];
-    int i, p;
+    int i, p, dev;
+#if defined(RALLY_CONSOLE)
+    const int pad_dev = 1;
+#else
+    const int pad_dev = 3;
+    if (ini_get_int(sect[0], "DeviceSelect", 0, GAME_INI) == 1)
+        ini_put_string(sect[0], "DeviceSelect", "3", GAME_INI);
+#endif
     /* player 2 (1P vs 2P) the same, on pad 2: device 1 is "a joystick", the
      * one read is the player's (0x45B770: joystick 2 for player 2, or 1
      * when player 1 is on the keyboard) */
     for (p = 0; p < 2; p++) {
+#if defined(RALLY_CONSOLE)
         ini_put_string(sect[p], "DeviceSelect", "1", GAME_INI);
-        ini_put_string(sect[p], "DeviceType1", "2", GAME_INI);
-        for (i = 0; i < 10; i++) {
-            snprintf(k, sizeof k, "key%03d", 10 + i);
-            snprintf(v, sizeof v, "%x", keys[i]);
+#else
+        if (p == 1) ini_put_string(sect[p], "DeviceSelect", "3", GAME_INI);
+#endif
+        for (dev = 1; dev <= pad_dev; dev += 2) {   /* device 1, and 3 on Windows */
+            snprintf(k, sizeof k, "DeviceType%d", dev);
+            ini_put_string(sect[p], k, "2", GAME_INI);
+            for (i = 0; i < 10; i++) {
+                snprintf(k, sizeof k, "key%03d", dev * 10 + i);
+                snprintf(v, sizeof v, "%x", keys[i]);
+                ini_put_string(sect[p], k, v, GAME_INI);
+            }
+        }
+        /* the analog pad's four buttons (key040..key043), as a race starts
+         * them; analog_pad sets them for where the game is */
+        ini_put_string(sect[p], "DeviceType4", "2", GAME_INI);
+        for (i = 0; i < 4; i++) {
+            static const uint16_t akeys[4] = { 0x4007, 0x4008, 0x400B, 0 };
+            snprintf(k, sizeof k, "key%03d", 40 + i);
+            snprintf(v, sizeof v, "%x", akeys[i]);
             ini_put_string(sect[p], k, v, GAME_INI);
         }
     }
@@ -199,6 +285,8 @@ void port_init(void)
     if (s_menu_vk <= 0 || s_menu_vk > 254) s_menu_vk = 0x08;
 #if defined(RALLY_CONSOLE)
     g_port.wide = 1;                       /* a 16:9 screen */
+#endif
+#if defined(RALLY_PAD_TABLE)
     console_pad_table();
 #endif
     {   /* the course's sky drawn by Direct3D (a wrapping strip, carried on
@@ -409,7 +497,7 @@ static const char *item_value(const item_t *it, char *buf, int n)
     case K_SFX: snprintf(buf, (size_t)n, "%d%%", g_sfx_volume); return buf;
     case K_DEVICE: {
         int d = G16(DEVICE_P1);
-        return d == 0 ? "KEYBOARD" : d == 1 ? "GAMEPAD" : "OTHER";
+        return d == 0 ? "KEYBOARD" : d == 1 || d == 3 ? "GAMEPAD" : d == 4 ? "ANALOG PAD" : "OTHER";
     }
     case K_KEY: case K_MENUKEY:
         if (s_capture >= 0 && &s_page[s_pg].it[s_capture] == it) return "PRESS A KEY";
@@ -465,10 +553,19 @@ static void change(const item_t *it, int dir)
         if (*p > 200) *p = 200;
         break;
     }
-    case K_DEVICE: {
-        int d = G16(DEVICE_P1) == 0 ? 1 : 0;
+    case K_DEVICE: {   /* KEYBOARD, GAMEPAD, ANALOG PAD (DeviceSelect 0, 3, 4: console_pad_table, analog_pad) */
+        static const int order[3] = { 0, 3, 4 };
+        char v[8];
+        int cur = G16(DEVICE_P1), k = 0, d;
+        if (cur == 1) cur = 3;
+        while (k < 3 && order[k] != cur) k++;
+        d = order[((k < 3 ? k : 0) + 3 + dir) % 3];
         G16(DEVICE_P1) = (uint16_t)d;
-        ini_put_string("InputDevice1P", "DeviceSelect", d ? "1" : "0", GAME_INI);
+        snprintf(v, sizeof v, "%d", d);
+        ini_put_string("InputDevice1P", "DeviceSelect", v, GAME_INI);
+        /* the game's controller tables follow DeviceSelect only when built:
+         * at start-up, and by the Change Control dialog's OK (0x408A8B) */
+        guest_call(IMGC(0x004070E0u), 0, NULL);
         break;
     }
     }
@@ -576,7 +673,7 @@ static void pad_input(void)
     if (pr & 0x01) menu_key(0x0D, 1);                      /* A */
     if (pr & 0x10) menu_key(0x21, 1);                      /* LB */
     if (pr & 0x20) menu_key(0x22, 1);                      /* RB */
-#if defined(RALLY_CONSOLE)
+#if defined(RALLY_PAD_TABLE)
     dir = -1;                                              /* the d-pad sends arrow keys */
 #endif
     if (dir == 0) menu_key(0x26, 1);

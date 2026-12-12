@@ -19,7 +19,7 @@ void port_save(void);
 
 void port_key_name(int vk, char *out, int n);   /* a key's name in the menu font */
 int  port_key_blocked(int vk);      /* held when the menu closed: hidden from the game until let go */
-uint32_t port_joy_buttons(int id, const PlatJoy *j);   /* the pad buttons the game may see */
+uint32_t port_joy_buttons(int id, PlatJoy *j);   /* the pad buttons the game may see (the analog pad: also its Y) */
 
 int  menu_is_open(void);            /* also while waiting for a frame to open over */
 int  menu_paused(void);             /* the menu is up: the game waits (hooks.c) */

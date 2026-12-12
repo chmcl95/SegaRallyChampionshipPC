@@ -72,14 +72,13 @@ static void w_joyGetPosEx(void)
     plat_joy((int)id, &j);
     if (!j.present) { g_eax = JOYERR_UNPLUGGED; SHIM_RET(2); return; }
     if (id < 2) { j.buttons |= s_joy_latch[id]; s_joy_latch[id] = 0; }
-    ji[2] = (uint32_t)(j.x + 32768); ji[3] = (uint32_t)(j.y + 32768); ji[4] = (uint32_t)(j.z + 32768);
-    ji[5] = (uint32_t)(j.r + 32768); ji[6] = (uint32_t)(j.u + 32768); ji[7] = (uint32_t)(j.v + 32768);
     if (menu_is_open()) {                     /* the port's menu has the pad */
         j.x = j.y = j.z = j.r = j.u = j.v = 0;
         j.pov = -1;
-        ji[2] = ji[3] = ji[4] = ji[5] = ji[6] = ji[7] = 32768;
     }
-    j.buttons = port_joy_buttons((int)id, &j);
+    j.buttons = port_joy_buttons((int)id, &j);   /* the analog pad also sets Y (the triggers) */
+    ji[2] = (uint32_t)(j.x + 32768); ji[3] = (uint32_t)(j.y + 32768); ji[4] = (uint32_t)(j.z + 32768);
+    ji[5] = (uint32_t)(j.r + 32768); ji[6] = (uint32_t)(j.u + 32768); ji[7] = (uint32_t)(j.v + 32768);
     ji[8] = j.buttons;
     {
         uint32_t b = j.buttons, n = 0;

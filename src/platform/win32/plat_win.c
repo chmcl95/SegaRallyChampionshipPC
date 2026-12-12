@@ -179,10 +179,14 @@ static int script_key_down(int vk)
     return 0;
 }
 
+static int pad_key_down(int vk);
+
 int plat_has_focus(void) { return (s_wnd && GetForegroundWindow() == s_wnd) || s_nskeys > 0; }
 int plat_key_down(int vk)
 {
-    return script_key_down(vk) || (s_wnd && GetForegroundWindow() == s_wnd && (GetAsyncKeyState(vk) & 0x8000) != 0);
+    if (script_key_down(vk)) return 1;
+    if (!s_wnd || GetForegroundWindow() != s_wnd) return 0;
+    return (GetAsyncKeyState(vk) & 0x8000) != 0 || pad_key_down(vk);
 }
 
 /* ---- window -------------------------------------------------------------------------- */
@@ -359,6 +363,8 @@ static void debug_shot(void)
 
 void plat_swap(void) { debug_shot(); SwapBuffers(s_dc); }
 
+static void pad_keys(void);
+
 int plat_pump(void)
 {
     MSG m;
@@ -367,21 +373,44 @@ int plat_pump(void)
         DispatchMessageA(&m);
     }
     script_keys();
+    pad_keys();
     return !s_quit;
 }
 
 /* ---- XInput pads ------------------------------------------------------------------------ */
+/* The Xbox 360 port's layout (xbox360/plat_x360.cpp), so the pad drives the
+ * same on both:
+ *   left stick / d-pad  steer            A or RT   accelerate
+ *   X or LT             brake            B         back
+ *   Y                   change view      LB / RB   shift down / up
+ *   START               Enter            BACK      the port's options menu
+ * and, for the records screens, Y = Page Up, X = Page Down. Driving goes
+ * through the game's pad table (port.c console_pad_table: key010..key019 of
+ * RALLY.INI); the keys are for the screens that read only keys (the attract
+ * demo and the title take START as Enter). Controller 1 (XInput slot 0)
+ * sends the keys. */
+#define XB_DPAD_UP 0x0001
+#define XB_DPAD_DOWN 0x0002
+#define XB_DPAD_LEFT 0x0004
+#define XB_DPAD_RIGHT 0x0008
+#define XB_START 0x0010
+#define XB_BACK 0x0020
+#define XB_LB 0x0100
+#define XB_RB 0x0200
+#define XB_A 0x1000
+#define XB_B 0x2000
+#define XB_X 0x4000
+#define XB_Y 0x8000
+#define XB_TRIGGER 40                 /* a trigger past this is pressed (as on the 360) */
+
 typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } XPad;
 typedef struct { DWORD packet; XPad pad; } XState;
 typedef DWORD (WINAPI *XGetStateFn)(DWORD, XState *);
 static XGetStateFn s_xget;
 static int s_xinit;
 
-void plat_joy(int index, PlatJoy *j)
+static int xpad_get(int index, XState *st)
 {
-    XState st;
-    memset(j, 0, sizeof *j);
-    j->pov = -1;
     if (!s_xinit) {
         static const char *const dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
         int i;
@@ -391,26 +420,77 @@ void plat_joy(int index, PlatJoy *j)
             if (m) s_xget = (XGetStateFn)GetProcAddress(m, "XInputGetState");
         }
     }
-    if (!s_xget || index > 3 || s_xget((DWORD)index, &st) != 0) return;
-    j->present = 1;
-    /* the game reads X (steering) and Y (up = accelerate, down = brake):
-     * the triggers drive Y when pressed, else the left stick does */
-    j->x = st.pad.lx;
-    if (st.pad.lt > 8 || st.pad.rt > 8) j->y = ((int)st.pad.lt - (int)st.pad.rt) * 128;
-    else j->y = -st.pad.ly - 1;
-    j->z = ((int)st.pad.lt - (int)st.pad.rt) * 128;
-    j->r = st.pad.rx;
-    j->u = -st.pad.ry - 1;
-    j->v = 0;
-    {
-        static const WORD map[10] = { 0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0x0020, 0x0010, 0x0040, 0x0080 };
-        int i;
-        for (i = 0; i < 10; i++) if (st.pad.buttons & map[i]) j->buttons |= 1u << i;
-        if (st.pad.lt > 64) j->buttons |= 1u << 10;
-        if (st.pad.rt > 64) j->buttons |= 1u << 11;
+    if (!s_xget || index < 0 || index > 3 || s_xget((DWORD)index, st) != 0) {
+        memset(st, 0, sizeof *st);
+        return 0;
     }
+    return 1;
+}
+
+/* the keys a button stands for (Windows virtual-key codes); a button that
+ * also sent a driving key would do two things at once */
+static const struct { WORD button; int vk; } s_padkeys[] = {
+    { XB_DPAD_UP, 0x26 }, { XB_DPAD_DOWN, 0x28 }, { XB_DPAD_LEFT, 0x25 }, { XB_DPAD_RIGHT, 0x27 },
+    { XB_START, 0x0D },                                   /* Enter */
+    { XB_X, 0x22 }, { XB_Y, 0x21 },                       /* Page Down / Up: the records */
+};
+#define NPADKEYS (int)(sizeof s_padkeys / sizeof s_padkeys[0])
+static WORD s_pad_keys_held;
+
+static void pad_keys(void)
+{
+    XState st;
+    WORD b, changed;
+    int i;
+    xpad_get(0, &st);
+    b = (s_wnd && GetForegroundWindow() == s_wnd) ? st.pad.buttons : 0;
+    changed = b ^ s_pad_keys_held;
+    for (i = 0; i < NPADKEYS; i++)
+        if (changed & s_padkeys[i].button) key_push(s_padkeys[i].vk, (b & s_padkeys[i].button) != 0);
+    s_pad_keys_held = b;
+}
+
+static int pad_key_down(int vk)
+{
+    int i;
+    for (i = 0; i < NPADKEYS; i++)
+        if (s_padkeys[i].vk == vk && (s_pad_keys_held & s_padkeys[i].button)) return 1;
+    return 0;
+}
+
+static int stick(int v)
+{
+    v >>= 8;                                      /* -128..127 */
+    return v > 24 ? (v - 24) * 127 / 103 : v < -24 ? (v + 24) * 128 / 104 : 0;   /* dead zone */
+}
+
+/* buttons 1..8 = A B X Y LB RB Back Start (RT also A, LT also X), the d-pad
+ * as the POV hat and steering, X = steering, Y = the left stick's up / down,
+ * Z = the triggers as one axis (RT up = accelerate, LT down = brake: the
+ * analog pad, DeviceSelect 4, takes it as Y, port.c analog_pad) */
+void plat_joy(int index, PlatJoy *j)
+{
+    static const WORD map[8] = { XB_A, XB_B, XB_X, XB_Y, XB_LB, XB_RB, XB_BACK, XB_START };
+    XState st;
+    WORD b;
+    int i, lx, ly;
+    memset(j, 0, sizeof *j);
+    j->pov = -1;
+    if (!xpad_get(index, &st)) return;
+    j->present = 1;
+    b = st.pad.buttons;
+    lx = stick(st.pad.lx);
+    ly = -stick(st.pad.ly);
+    for (i = 0; i < 8; i++) if (b & map[i]) j->buttons |= 1u << i;
+    if (st.pad.rt > XB_TRIGGER) j->buttons |= 1u << 0;
+    if (st.pad.lt > XB_TRIGGER) j->buttons |= 1u << 2;
+    if (b & XB_DPAD_LEFT) lx = -128;
+    if (b & XB_DPAD_RIGHT) lx = 127;
+    j->x = lx * 256;
+    j->y = ly * 256;
+    j->z = ((int)st.pad.lt - (int)st.pad.rt) * 128;
     {
-        int up = st.pad.buttons & 1, dn = st.pad.buttons & 2, lf = st.pad.buttons & 4, rt = st.pad.buttons & 8;
+        int up = b & XB_DPAD_UP, dn = b & XB_DPAD_DOWN, lf = b & XB_DPAD_LEFT, rt = b & XB_DPAD_RIGHT;
         if (up) j->pov = rt ? 4500 : lf ? 31500 : 0;
         else if (dn) j->pov = rt ? 13500 : lf ? 22500 : 18000;
         else if (rt) j->pov = 9000;
