@@ -145,7 +145,7 @@ static int joy_device(int id)
 static uint32_t analog_pad(int id, PlatJoy *j, uint32_t raw)
 {
     static const uint16_t race_tab[4] = { 0x4007, 0x4008, 0x400B, 0 };
-    static const uint16_t menu_tab[4] = { 0x400A, 0x4009, 0, 0 };
+    static const uint16_t menu_tab[4] = { 0x400A, 0x4009, 0x4007, 0x4008 };
     int race = in_race(), i;
     const uint16_t *t = race ? race_tab : menu_tab;
     uint32_t b = 0;
@@ -160,6 +160,12 @@ static uint32_t analog_pad(int id, PlatJoy *j, uint32_t raw)
     } else {
         if (raw & 0x01u) b |= 1u;                /* A (or RT): confirm */
         if (raw & 0x02u) b |= 2u;                /* B: back */
+        if (id == 1) {   /* player 2 has no arrow keys: d-pad / stick up and
+                          * down as buttons 3 / 4 (shift up = Up + R, down = Down + L) */
+            int pov = j->pov;
+            if ((pov >= 0 && (pov <= 4500 || pov >= 31500)) || j->y < -16384) b |= 4u;
+            else if ((pov >= 13500 && pov <= 22500) || j->y > 16384) b |= 8u;
+        }
         j->y = 0;
     }
     return b;
@@ -238,6 +244,10 @@ static void console_pad_table(void)
     const int pad_dev = 3;
     if (ini_get_int(sect[0], "DeviceSelect", 0, GAME_INI) == 1)
         ini_put_string(sect[0], "DeviceSelect", "3", GAME_INI);
+    {   /* player 2 keeps its choice too; none yet (or device 1): GAMEPAD */
+        int d2 = ini_get_int(sect[1], "DeviceSelect", -1, GAME_INI);
+        if (d2 != 0 && d2 != 4) ini_put_string(sect[1], "DeviceSelect", "3", GAME_INI);
+    }
 #endif
     /* player 2 (1P vs 2P) the same, on pad 2: device 1 is "a joystick", the
      * one read is the player's (0x45B770: joystick 2 for player 2, or 1
@@ -245,8 +255,6 @@ static void console_pad_table(void)
     for (p = 0; p < 2; p++) {
 #if defined(RALLY_CONSOLE)
         ini_put_string(sect[p], "DeviceSelect", "1", GAME_INI);
-#else
-        if (p == 1) ini_put_string(sect[p], "DeviceSelect", "3", GAME_INI);
 #endif
         for (dev = 1; dev <= pad_dev; dev += 2) {   /* device 1, and 3 on Windows */
             snprintf(k, sizeof k, "DeviceType%d", dev);
@@ -453,7 +461,7 @@ static const item_t s_audio[] = {
 };
 #if !defined(RALLY_CONSOLE)
 static const item_t s_controls[] = {
-    { "CONTROLLER", K_DEVICE, 0 },
+    { "1P CONTROLLER", K_DEVICE, 0 }, { "2P CONTROLLER", K_DEVICE, 1 },
     { "ACCELERATE", K_KEY, 0 }, { "BRAKE", K_KEY, 1 }, { "STEER LEFT", K_KEY, 2 }, { "STEER RIGHT", K_KEY, 3 },
     { "SHIFT UP", K_KEY, 4 }, { "SHIFT DOWN", K_KEY, 5 }, { "CHANGE VIEW", K_KEY, 6 },
     { "OPTIONS MENU", K_MENUKEY, 0 }, { "RESET KEYS", K_KEYRESET, 0 }, { "BACK", K_BACK, 0 },
@@ -473,7 +481,7 @@ static const struct { const char *title; const item_t *it; int n; } s_page[] = {
     { "ABOUT", s_about, N(s_about) },
 };
 #define NPAGE N(s_page)
-#define MAXROWS 11
+#define MAXROWS 12
 
 static int s_open, s_want_open, s_sel, s_pg;
 static int s_capture = -1;            /* CONTROLS: the item waiting for a key */
@@ -496,7 +504,7 @@ static const char *item_value(const item_t *it, char *buf, int n)
     case K_BGM: snprintf(buf, (size_t)n, "%d%%", g_bgm_volume); return buf;
     case K_SFX: snprintf(buf, (size_t)n, "%d%%", g_sfx_volume); return buf;
     case K_DEVICE: {
-        int d = G16(DEVICE_P1);
+        int d = G16(DEVICE_P1 + 2u * (uint32_t)it->arg);
         return d == 0 ? "KEYBOARD" : d == 1 || d == 3 ? "GAMEPAD" : d == 4 ? "ANALOG PAD" : "OTHER";
     }
     case K_KEY: case K_MENUKEY:
@@ -556,13 +564,15 @@ static void change(const item_t *it, int dir)
     case K_DEVICE: {   /* KEYBOARD, GAMEPAD, ANALOG PAD (DeviceSelect 0, 3, 4: console_pad_table, analog_pad) */
         static const int order[3] = { 0, 3, 4 };
         char v[8];
-        int cur = G16(DEVICE_P1), k = 0, d;
+        static const char *const sect[2] = { "InputDevice1P", "InputDevice2P" };
+        uint32_t at = DEVICE_P1 + 2u * (uint32_t)it->arg;   /* player 2's follows player 1's */
+        int cur = G16(at), k = 0, d;
         if (cur == 1) cur = 3;
         while (k < 3 && order[k] != cur) k++;
         d = order[((k < 3 ? k : 0) + 3 + dir) % 3];
-        G16(DEVICE_P1) = (uint16_t)d;
+        G16(at) = (uint16_t)d;
         snprintf(v, sizeof v, "%d", d);
-        ini_put_string("InputDevice1P", "DeviceSelect", v, GAME_INI);
+        ini_put_string(sect[it->arg], "DeviceSelect", v, GAME_INI);
         /* the game's controller tables follow DeviceSelect only when built:
          * at start-up, and by the Change Control dialog's OK (0x408A8B) */
         guest_call(IMGC(0x004070E0u), 0, NULL);
