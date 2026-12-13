@@ -64,6 +64,8 @@ void plat_joy(int index, PlatJoy *j);
 void plat_pad_keys(int on);
 /* the pad whose START sends Space (player 2's start), or -1 for none */
 void plat_pad_space(int index);
+/* pad 1's X / Y / RB also send the keys X / Y / Z (the game's secret codes) */
+void plat_pad_code_keys(int on);
 #endif
 
 /* audio: the platform pulls 44100 Hz stereo s16 from this callback */

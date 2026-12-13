@@ -435,12 +435,16 @@ static const struct { WORD button; int vk; } s_padkeys[] = {
     { XB_X, 0x22 }, { XB_Y, 0x21 },                       /* Page Down / Up: the records */
 };
 #define NPADKEYS (int)(sizeof s_padkeys / sizeof s_padkeys[0])
-static WORD s_pad_keys_held;
-static int s_pad_keys_on = 1;
+/* the keys of the game's secret codes, where the port turns them on */
+static const struct { WORD button; int vk; } s_codekeys[] = { { XB_X, 'X' }, { XB_Y, 'Y' }, { XB_RB, 'Z' } };
+#define NCODEKEYS (int)(sizeof s_codekeys / sizeof s_codekeys[0])
+static WORD s_pad_keys_held, s_code_keys_held;
+static int s_pad_keys_on = 1, s_code_keys_on;
 static int s_space_pad = -1, s_space_held;
 
 void plat_pad_keys(int on) { s_pad_keys_on = on; }
 void plat_pad_space(int index) { s_space_pad = index; }
+void plat_pad_code_keys(int on) { s_code_keys_on = on; }
 
 static void pad_keys(void)
 {
@@ -453,6 +457,11 @@ static void pad_keys(void)
     for (i = 0; i < NPADKEYS; i++)
         if (changed & s_padkeys[i].button) key_push(s_padkeys[i].vk, (b & s_padkeys[i].button) != 0);
     s_pad_keys_held = b;
+    if (!s_code_keys_on) b = 0;
+    changed = b ^ s_code_keys_held;
+    for (i = 0; i < NCODEKEYS; i++)
+        if (changed & s_codekeys[i].button) key_push(s_codekeys[i].vk, (b & s_codekeys[i].button) != 0);
+    s_code_keys_held = b;
     {   /* player 2's START: Space */
         int down = 0;
         if (s_space_pad >= 0 && s_wnd && GetForegroundWindow() == s_wnd) {
@@ -469,6 +478,8 @@ static int pad_key_down(int vk)
     int i;
     for (i = 0; i < NPADKEYS; i++)
         if (s_padkeys[i].vk == vk && (s_pad_keys_held & s_padkeys[i].button)) return 1;
+    for (i = 0; i < NCODEKEYS; i++)
+        if (s_codekeys[i].vk == vk && (s_code_keys_held & s_codekeys[i].button)) return 1;
     return vk == 0x20 && s_space_held;
 }
 
