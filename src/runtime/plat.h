@@ -64,7 +64,8 @@ void plat_joy(int index, PlatJoy *j);
 void plat_pad_keys(int on);
 /* the pad whose START sends Space (player 2's start), or -1 for none */
 void plat_pad_space(int index);
-/* pad 1's X / Y / RB also send the keys X / Y / Z (the game's secret codes) */
+/* pad 1's X / Y / RB also send the keys X / Y / Z (the game's secret codes);
+ * 2: X sends the key A too */
 void plat_pad_code_keys(int on);
 #endif
 

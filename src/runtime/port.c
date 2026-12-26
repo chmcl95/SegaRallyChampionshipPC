@@ -1145,11 +1145,14 @@ void menu_tick(void)
     {   /* player 1's pad: X / Y / RB = the keys X / Y / Z, for the secret
          * codes, only on the screens that look for them (keys held: modes
          * 11 X + Y 0x419E20, 13 Y 0x419D70, 15 X 0x419DA0, 21 X + A, Z
-         * 0x419DD0; typed: mode 11, 0x419E50). Elsewhere X / Z would be
-         * player 1's keyboard accelerate / brake. */
+         * 0x419DD0; typed: mode 11, 0x419E50; held as START confirms: 41
+         * X 0x41024E / 0x41055D, Y 0x40F8F6, 46 X, X + Z 0x505E26, Y
+         * 0x505D10, 52 the records, X + Z 0x419645). Practice (21) wants
+         * the key A with X: the pad's X sends both there. Elsewhere X / Z would
+         * be player 1's keyboard accelerate / brake. */
         uint32_t m = mode();
-        plat_pad_code_keys(!menu_is_open() && G16(DEVICE_P1) != 0 &&
-                           (m == 11 || m == 13 || m == 15 || m == 21));
+        plat_pad_code_keys(menu_is_open() || G16(DEVICE_P1) == 0 ? 0 : m == 21 ? 2 :
+                           (m == 11 || m == 13 || m == 15 || m == 41 || m == 46 || m == 52));
     }
     {   /* player 2's pad (pad 1 with player 1 on the keyboard): START = Space */
         int d2 = G16(DEVICE_P1 + 2u);
