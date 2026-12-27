@@ -34,6 +34,8 @@ int d3d_sky_seen(void);   /* dx_d3d.c */
 #define RACE_SKY_LOADED 0x00574DC4u   /* a course's scrolling sky is loaded: a race on screen */
 #define GAME_EFFECTS    0x00574E38u   /* int[7]: the Game Effects dialog's switches */
 #define GAME_KMH        0x00849174u   /* 1 km/h, 0 MPH (menu Settings > Speed) */
+#define GAME_UNLOCKS    0x009EB162u   /* byte, kept in the save: 2 Lake Side, 4 Stratos (won, or by the codes:
+                                       * X + Y 0x419E20, X Y Z Y X 0x419E50) */
 #define DEVICE_P1       0x0123A380u   /* ushort: player 1's controller (0 keyboard, 1 pad 1, ...) */
 #define KEYS_P1_KBD     0x01239DF0u   /* player 1, keyboard: ushort type (2 custom), key000..key009 */
 #define KEYS_PLAYER     0x6Eu         /* the next player's (0x407A9E: 0x6E bytes a player) */
@@ -448,7 +450,7 @@ void port_file_opened(const char *path)
 
 /* ---- the menu ------------------------------------------------------------------ */
 enum { K_BACK, K_TEXT, K_WINDOW, K_WIDE, K_DRAW, K_SPEED, K_FX, K_BGM, K_SFX, K_DEVICE, K_KEY, K_MENUKEY,
-       K_KEYRESET, K_EXIT };
+       K_KEYRESET, K_UNLOCK, K_EXIT };
 typedef struct { const char *label; int kind, arg; } item_t;
 
 static const item_t s_display[] = {
@@ -481,6 +483,9 @@ static const item_t s_controls2[] = {   /* player 2 (K_KEY arg + 16) */
     { "RESET KEYS", K_KEYRESET, 1 }, { "BACK", K_BACK, 0 },
 };
 #endif
+static const item_t s_cheat[] = {   /* the main menu's secret codes (K_UNLOCK arg: the bit of GAME_UNLOCKS) */
+    { "LAKE SIDE", K_UNLOCK, 2 }, { "STRATOS", K_UNLOCK, 4 }, { "BACK", K_BACK, 0 },
+};
 static const item_t s_about[] = {
     { "SEGA RALLY CHAMPIONSHIP PC", K_TEXT, 0 }, { "STATIC RECOMPILATION", K_TEXT, 0 },
     { "PORT BY MDASHK", K_TEXT, 0 }, { "AI ASSISTED BY CLAUDE", K_TEXT, 0 }, { "BACK", K_BACK, 0 },
@@ -493,6 +498,7 @@ static const struct { const char *title; const item_t *it; int n; } s_page[] = {
     { "CONTROLS 1P", s_controls, N(s_controls) },
     { "CONTROLS 2P", s_controls2, N(s_controls2) },
 #endif
+    { "CHEAT", s_cheat, N(s_cheat) },
     { "ABOUT", s_about, N(s_about) },
 };
 #define NPAGE N(s_page)
@@ -516,6 +522,7 @@ static const char *item_value(const item_t *it, char *buf, int n)
     case K_DRAW: { static const char *const d[DRAW_LEVELS] = { "NORMAL", "FAR", "FARTHEST" }; return d[g_port.draw % DRAW_LEVELS]; }
     case K_SPEED: return G32(GAME_KMH) ? "KM/H" : "MPH";
     case K_FX: return G32(GAME_EFFECTS + 4u * (uint32_t)it->arg) ? "ON" : "OFF";
+    case K_UNLOCK: return MEM8(IMG(GAME_UNLOCKS)) & it->arg ? "ON" : "OFF";
     case K_BGM: snprintf(buf, (size_t)n, "%d%%", g_bgm_volume); return buf;
     case K_SFX: snprintf(buf, (size_t)n, "%d%%", g_sfx_volume); return buf;
     case K_DEVICE: {
@@ -569,6 +576,7 @@ static void change(const item_t *it, int dir)
         G32(a) = !G32(a);
         break;
     }
+    case K_UNLOCK: MEM8(IMG(GAME_UNLOCKS)) ^= (uint8_t)it->arg; break;
     case K_BGM: case K_SFX: {
         int *p = it->kind == K_BGM ? &g_bgm_volume : &g_sfx_volume;
         *p += dir * 10;

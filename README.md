@@ -34,6 +34,7 @@ your disc.
     - Windows only: window size (1×–4×, full screen) and widescreen on/off.
   - AUDIO: music and effects volume (0–200 %), sound effects on/off.
   - CONTROLS (Windows only): keyboard or controller, key bindings.
+  - CHEAT: unlock the Lake Side course and the Lancia Stratos.
 
 ## What you need
 
