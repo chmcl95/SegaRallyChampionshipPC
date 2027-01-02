@@ -183,6 +183,8 @@ Vita, the folder of `default.xex` on the Xbox 360, and
   rate.
 - On the PS Vita the frame rate can dip slightly below 30 FPS at the start of
   a race.
+- Windows: player 2's controller can pause a 2 player battle, but cannot move
+  up / down in the pause menu. Player 1 chooses RESTART or YES.
 
 ### Why 30 FPS?
 
