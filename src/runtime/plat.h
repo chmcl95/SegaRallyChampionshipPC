@@ -69,6 +69,8 @@ void plat_pad_space(int index);
 /* pad 1's X / Y / RB also send the keys X / Y / Z (the game's secret codes);
  * 2: X sends the key A too */
 void plat_pad_code_keys(int on);
+/* vk is one of those keys, turned on, and not down on the keyboard itself */
+int  plat_pad_code_only(int vk);
 #endif
 
 /* audio: the platform pulls 44100 Hz stereo s16 from this callback */

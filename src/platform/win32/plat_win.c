@@ -522,6 +522,15 @@ void plat_pad_keys(int on)
 void plat_pad_space(int index) { s_space_pad = index; }
 void plat_pad_code_keys(int on) { s_code_keys_on = on; }
 
+int plat_pad_code_only(int vk)
+{
+    int i;
+    if (!s_code_keys_on) return 0;
+    for (i = 0; i < NCODEKEYS; i++)
+        if (s_codekeys[i].vk == vk) return !(GetAsyncKeyState(vk) & 0x8000);
+    return 0;
+}
+
 static void pad_keys(void)
 {
     XState st;

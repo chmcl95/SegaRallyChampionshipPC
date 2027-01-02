@@ -939,6 +939,11 @@ static void u_GetAsyncKeyState(void)
      * START on the Xbox 360 (its presses are short, the reads come after
      * the release: 0001). Pressed since the last read counts as held, once. */
     if (!down && s_async_pressed[vk] && !menu_is_open()) down = 1;
+#if defined(_WIN32) && !defined(RALLY_CONSOLE)
+    /* the pad's secret code keys are not the player's controls: with the
+     * default keys X is accelerate, which confirms in the menus */
+    if (g_cur_func == 0x0047DC30u && plat_pad_code_only(vk)) down = s_async_pressed[vk] = 0;
+#endif
     g_eax = (down ? 0xFFFF8000u : 0) | s_async_pressed[vk];
     if ((uint8_t)(down | s_async_pressed[vk] << 1) != last[vk]) {
         last[vk] = (uint8_t)(down | s_async_pressed[vk] << 1);
