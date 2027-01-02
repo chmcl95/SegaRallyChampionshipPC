@@ -144,6 +144,18 @@ controller.
 - **Windows:** the same; with player 1 on KEYBOARD, the first controller is
   player 2's.
 
+**Secret codes (Windows):** the game's own codes (see its help file) also work
+from player 1's controller: X / Y / RB are the keys X / Y / Z, START is Enter.
+Two of them need some care:
+- **Clear screen in Practice:** needs the Stratos unlocked. On the course
+  select, hold X **and A** and press Enter; on a controller, hold X and press
+  START.
+- **Mirror mode in 2 Player Battle:** player 1 holds Y while choosing the car
+  (on the car select, not on a later screen).
+
+On KEYBOARD, X confirms by itself while it is the ACCELERATE key (the default):
+choose another key for ACCELERATE to enter the codes with X.
+
 ## Saves and settings
 
 Everything is kept in the game folder: `ux0:data/segarallychpc/` on the
@@ -184,6 +196,10 @@ Vita, the folder of `default.xex` on the Xbox 360, and
   rate.
 - On the PS Vita the frame rate can dip slightly below 30 FPS at the start of
   a race.
+- Windows: player 2's controller can pause a 2 player battle, but cannot move
+  up / down in the pause menu. Player 1 chooses RESTART or YES.
+- Windows: the Stratos code (X Y Z Y X) does not work; unlock the car in the
+  options menu (CHEAT page).
 
 ### Why 30 FPS?
 
