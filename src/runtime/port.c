@@ -34,6 +34,8 @@ int d3d_sky_seen(void);   /* dx_d3d.c */
 #define RACE_SKY_LOADED 0x00574DC4u   /* a course's scrolling sky is loaded: a race on screen */
 #define GAME_EFFECTS    0x00574E38u   /* int[7]: the Game Effects dialog's switches */
 #define GAME_KMH        0x00849174u   /* 1 km/h, 0 MPH (menu Settings > Speed) */
+#define GAME_UNLOCKS    0x009EB162u   /* byte, kept in the save: 2 Lake Side, 4 Stratos (won, or by the codes:
+                                       * X + Y 0x419E20, X Y Z Y X 0x419E50) */
 #define DEVICE_P1       0x0123A380u   /* ushort: player 1's controller (0 keyboard, 1 pad 1, ...) */
 #define KEYS_P1_KBD     0x01239DF0u   /* player 1, keyboard: ushort type (2 custom), key000..key009 */
 #define KEYS_PLAYER     0x6Eu         /* the next player's (0x407A9E: 0x6E bytes a player) */
@@ -466,7 +468,7 @@ void port_file_opened(const char *path)
 
 /* ---- the menu ------------------------------------------------------------------ */
 enum { K_BACK, K_TEXT, K_WINDOW, K_WIDE, K_DRAW, K_SPEED, K_FX, K_BGM, K_SFX, K_DEVICE, K_KEY, K_MENUKEY,
-       K_KEYRESET, K_EXIT };
+       K_KEYRESET, K_UNLOCK, K_EXIT };
 typedef struct { const char *label; int kind, arg; } item_t;
 
 static const item_t s_display[] = {
@@ -499,6 +501,9 @@ static const item_t s_controls2[] = {   /* player 2 (K_KEY arg + 16) */
     { "RESET KEYS", K_KEYRESET, 1 }, { "BACK", K_BACK, 0 },
 };
 #endif
+static const item_t s_cheat[] = {   /* the main menu's secret codes (K_UNLOCK arg: the bit of GAME_UNLOCKS) */
+    { "LAKE SIDE", K_UNLOCK, 2 }, { "STRATOS", K_UNLOCK, 4 }, { "BACK", K_BACK, 0 },
+};
 static const item_t s_about[] = {
     { "SEGA RALLY CHAMPIONSHIP PC", K_TEXT, 0 }, { "STATIC RECOMPILATION", K_TEXT, 0 },
     { "PORT BY MDASHK", K_TEXT, 0 }, { "AI ASSISTED BY CLAUDE", K_TEXT, 0 }, { "BACK", K_BACK, 0 },
@@ -511,6 +516,7 @@ static const struct { const char *title; const item_t *it; int n; } s_page[] = {
     { "CONTROLS 1P", s_controls, N(s_controls) },
     { "CONTROLS 2P", s_controls2, N(s_controls2) },
 #endif
+    { "CHEAT", s_cheat, N(s_cheat) },
     { "ABOUT", s_about, N(s_about) },
 };
 #define NPAGE N(s_page)
@@ -534,6 +540,7 @@ static const char *item_value(const item_t *it, char *buf, int n)
     case K_DRAW: { static const char *const d[DRAW_LEVELS] = { "NORMAL", "FAR", "FARTHEST" }; return d[g_port.draw % DRAW_LEVELS]; }
     case K_SPEED: return G32(GAME_KMH) ? "KM/H" : "MPH";
     case K_FX: return G32(GAME_EFFECTS + 4u * (uint32_t)it->arg) ? "ON" : "OFF";
+    case K_UNLOCK: return MEM8(IMG(GAME_UNLOCKS)) & it->arg ? "ON" : "OFF";
     case K_BGM: snprintf(buf, (size_t)n, "%d%%", g_bgm_volume); return buf;
     case K_SFX: snprintf(buf, (size_t)n, "%d%%", g_sfx_volume); return buf;
     case K_DEVICE: {
@@ -591,6 +598,7 @@ static void change(const item_t *it, int dir)
         G32(a) = !G32(a);
         break;
     }
+    case K_UNLOCK: MEM8(IMG(GAME_UNLOCKS)) ^= (uint8_t)it->arg; break;
     case K_BGM: case K_SFX: {
         int *p = it->kind == K_BGM ? &g_bgm_volume : &g_sfx_volume;
         *p += dir * 10;
@@ -1180,6 +1188,18 @@ void menu_tick(void)
         }
     }
     plat_pad_keys(s_capture < 0 && (menu_is_open() || s_auto_pad || G16(DEVICE_P1) != 0));
+    {   /* player 1's pad: X / Y / RB = the keys X / Y / Z, for the secret
+         * codes, only on the screens that look for them (keys held: modes
+         * 11 X + Y 0x419E20, 13 Y 0x419D70, 15 X 0x419DA0, 21 X + A, Z
+         * 0x419DD0; typed: mode 11, 0x419E50; held as START confirms: 41
+         * X 0x41024E / 0x41055D, Y 0x40F8F6, 46 X, X + Z 0x505E26, Y
+         * 0x505D10, 52 the records, X + Z 0x419645). Practice (21) wants
+         * the key A with X: the pad's X sends both there. Elsewhere X / Z would
+         * be player 1's keyboard accelerate / brake. */
+        uint32_t m = mode();
+        plat_pad_code_keys(menu_is_open() || G16(DEVICE_P1) == 0 ? 0 : m == 21 ? 2 :
+                           (m == 11 || m == 13 || m == 15 || m == 41 || m == 46 || m == 52));
+    }
     {   /* player 2's pad (pad 1 with player 1 on the keyboard): START = Space */
         int d2 = G16(DEVICE_P1 + 2u);
         plat_pad_space(!menu_is_open() && (d2 == 1 || d2 == 3 || d2 == 4) ? (G16(DEVICE_P1) ? 1 : 0) : -1);

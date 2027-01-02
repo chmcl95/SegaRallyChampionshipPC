@@ -502,8 +502,12 @@ static const struct { WORD button; int vk; } s_padkeys[] = {
     { XB_X, 0x22 }, { XB_Y, 0x21 },                       /* Page Down / Up: the records */
 };
 #define NPADKEYS (int)(sizeof s_padkeys / sizeof s_padkeys[0])
+/* the keys of the game's secret codes, where the port turns them on */
+static const struct { WORD button; int vk; } s_codekeys[] = { { XB_X, 'X' }, { XB_Y, 'Y' }, { XB_RB, 'Z' }, { XB_X, 'A' } };
+#define NCODEKEYS (int)(sizeof s_codekeys / sizeof s_codekeys[0])
 static WORD s_pad_keys_held;
-static int s_pad_keys_on = 1;
+static int s_code_keys_held;             /* a bit for each of s_codekeys */
+static int s_pad_keys_on = 1, s_code_keys_on;
 static int s_space_pad = -1, s_space_held;
 
 void plat_pad_keys(int on)
@@ -516,18 +520,40 @@ void plat_pad_keys(int on)
     s_pad_keys_on = on;
 }
 void plat_pad_space(int index) { s_space_pad = index; }
+void plat_pad_code_keys(int on) { s_code_keys_on = on; }
+
+int plat_pad_code_only(int vk)
+{
+    int i;
+    if (!s_code_keys_on) return 0;
+    for (i = 0; i < NCODEKEYS; i++)
+        if (s_codekeys[i].vk == vk) return !(GetAsyncKeyState(vk) & 0x8000);
+    return 0;
+}
 
 static void pad_keys(void)
 {
     XState st;
-    WORD b, changed;
+    WORD b, changed, held;
     int i;
     xpad_get(0, &st);
-    b = (s_pad_keys_on && s_wnd && GetForegroundWindow() == s_wnd) ? st.pad.buttons : 0;
+    held = (s_pad_keys_on && s_wnd && GetForegroundWindow() == s_wnd) ? st.pad.buttons : 0;
+    b = held;
+    /* RB + X is the keys X + Z of a code (the records' ghost replay): X does
+     * not turn the page then */
+    if (s_code_keys_on && (b & XB_RB)) b &= ~XB_X;
     changed = b ^ s_pad_keys_held;
     for (i = 0; i < NPADKEYS; i++)
         if (changed & s_padkeys[i].button) key_push(s_padkeys[i].vk, (b & s_padkeys[i].button) != 0);
     s_pad_keys_held = b;
+    b = held;
+    for (i = 0; i < NCODEKEYS; i++) {
+        int down = (b & s_codekeys[i].button) && s_code_keys_on >= (s_codekeys[i].vk == 'A' ? 2 : 1);
+        if (down != (s_code_keys_held >> i & 1)) {
+            key_push(s_codekeys[i].vk, down);
+            s_code_keys_held ^= 1 << i;
+        }
+    }
     {   /* player 2's START: Space */
         int down = 0;
         if (s_space_pad >= 0 && s_wnd && GetForegroundWindow() == s_wnd) {
@@ -544,6 +570,8 @@ static int pad_key_down(int vk)
     int i;
     for (i = 0; i < NPADKEYS; i++)
         if (s_padkeys[i].vk == vk && (s_pad_keys_held & s_padkeys[i].button)) return 1;
+    for (i = 0; i < NCODEKEYS; i++)
+        if (s_codekeys[i].vk == vk && (s_code_keys_held >> i & 1)) return 1;
     return vk == 0x20 && s_space_held;
 }
 

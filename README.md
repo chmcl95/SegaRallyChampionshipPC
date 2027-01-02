@@ -34,6 +34,8 @@ your disc.
     - Windows only: window size (1×–4×, full screen) and widescreen on/off.
   - AUDIO: music and effects volume (0–200 %), sound effects on/off.
   - CONTROLS (Windows only): keyboard or controller, key bindings.
+  - CHEAT: unlock the Lake Side course and the Lancia Stratos
+    ([details](#cheat-page-and-secret-codes)).
 
 ## What you need
 
@@ -143,6 +145,48 @@ controller.
 - **Windows:** the same; with player 1 on KEYBOARD, the first controller is
   player 2's.
 
+## CHEAT page and secret codes
+
+### CHEAT page
+
+In the options menu (see [Controls](#controls)), the CHEAT page switches the
+game's own unlocks ON or OFF:
+
+| Item | Effect when ON |
+|------|----------------|
+| LAKE SIDE | The Lake Side course can be chosen in Practice, Time Attack and 2 Player Battle. It is also added to the records and to the music list in the game's Options. |
+| STRATOS | The Lancia Stratos can be driven, and is added to the records. In Time Attack it is in the car list; in Arcade, press left twice on the Celica. It is also needed for two of the codes below. |
+
+- These are the same unlocks as the ones won by playing (Lake Side: reach it
+  in the Championship; Stratos: finish first there on Normal or harder). OFF
+  removes them even if you won them.
+- The choice is saved when the game saves, for example when you leave the
+  game's own Options screen. If you quit before that, it is lost.
+
+### Secret codes (Windows)
+
+These are the original game's codes. Player 1 enters them, on the keyboard or on
+a controller (GAMEPAD or ANALOG PAD). "Hold" means: keep it pressed while you
+press Enter / START.
+
+| Code | Effect | Screen | Keyboard | Controller |
+|------|--------|--------|----------|------------|
+| Lake Side | Unlocks the Lake Side course | Main menu | X + Y together | X + Y together |
+| Performance change | Changes the cars' performance in the Championship; adds SPECIAL / STANDARD to the records | Arcade, Championship: car select | Hold X, Enter | Hold X, START |
+| Mirror mode | Courses are mirrored left to right | Arcade: SELECT GAME | Hold Y, Enter | Hold Y, START |
+| | | Time Attack: car or course select (not SELECT LAPS) | Hold Y, Enter | Hold Y, START |
+| | | 2 Player Battle: player 1's car select | Hold Y, Enter | Hold Y, START |
+| Clear screen | Hides everything shown on the screen in the race | Time Attack, 2 Player Battle: the last screen before the race | Hold X, Enter | Hold X, START |
+| | | Practice: course select (Stratos unlocked) | Hold X **and A**, Enter | Hold X, START |
+| Race against the Stratos | The other cars are Stratos | Practice: course select (Stratos unlocked) | Hold Z, Enter; keep Z held until the race starts | Hold RB, START; keep RB held until the race starts |
+| Default ghost | The developers' ghost appears | Time Attack: 3 LAPS | Hold X and Z, Enter | Hold X and RB, START |
+| Ghost replay | Replays the ghost | Records: on a course name | Hold Z, then X, Enter | Hold RB, then X, START |
+
+- On KEYBOARD, X confirms by itself while it is the ACCELERATE key (the
+  default): choose another key for ACCELERATE to enter the codes with X.
+- The Stratos code (X Y Z Y X on the main menu) does not work: use the CHEAT
+  page.
+
 ## Saves and settings
 
 Everything is kept in the game folder: `ux0:data/segarallychpc/` on the
@@ -185,6 +229,8 @@ Vita, the folder of `default.xex` on the Xbox 360, and
   a race.
 - Windows: player 2's controller can pause a 2 player battle, but cannot move
   up / down in the pause menu. Player 1 chooses RESTART or YES.
+- Windows: the Stratos code (X Y Z Y X) does not work; unlock the car in the
+  options menu (CHEAT page).
 
 ### Why 30 FPS?
 
