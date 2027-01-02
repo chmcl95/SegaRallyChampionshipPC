@@ -62,6 +62,8 @@ void plat_joy(int index, PlatJoy *j);
 /* pad 1 also sends keys (d-pad = arrows, START = Enter ...): on (the default)
  * or off (pad 1 is player 2's) */
 void plat_pad_keys(int on);
+/* a controller has been pressed (it is joystick 1) */
+int  plat_pad_pressed(void);
 /* the pad whose START sends Space (player 2's start), or -1 for none */
 void plat_pad_space(int index);
 #endif

@@ -63,6 +63,10 @@ static const struct { const char *name; int index; int def[2]; } s_act[] = {
     { "SHIFT UP", 0, { 0x26, 'W' } }, { "SHIFT DOWN", 1, { 0x28, 'S' } }, { "CHANGE VIEW", 6, { 0x43, 'H' } },
 };
 #define NACT (int)(sizeof s_act / sizeof s_act[0])
+static int s_controls_dirty;          /* keys changed in the options menu: the game's live tables are rebuilt as it closes */
+#if defined(_WIN32) && !defined(RALLY_CONSOLE)
+static int s_auto_pad;                /* RALLY.INI has no controller choice for player 1 yet */
+#endif
 static const char *const s_dev_sect[2] = { "InputDevice1P", "InputDevice2P" };
 
 static uint32_t kbd_table(int p) { return KEYS_P1_KBD + KEYS_PLAYER * (uint32_t)p; }
@@ -82,6 +86,7 @@ static void act_set(int arg, int vk)
 {
     int p = arg >> 4, a = arg & 15;
     int i = s_act[a].index, old = game_key(p, i);
+    s_controls_dirty = 1;
     if (G16(kbd_table(p)) != 2) {               /* a preset: make it custom (as the dialog does) */
         int k;
         for (k = 0; k < 10; k++)                 /* the preset's keys, all written out */
@@ -250,6 +255,19 @@ static void console_pad_table(void)
     const int pad_dev = 1;
 #else
     const int pad_dev = 3;
+    /* a new RALLY.INI: player 1 is on the keyboard (the game's default) until
+     * a controller is pressed (menu_tick: GAMEPAD, which takes no keys), with
+     * the README's keys (the game's preset accelerates / brakes on Num 0 / 1) */
+    if (!ini_get_string(sect[0], "DeviceSelect", "", v, sizeof v, GAME_INI) || !v[0]) s_auto_pad = 1;
+    if (!ini_get_string(sect[0], "DeviceType0", "", v, sizeof v, GAME_INI) || !v[0]) {
+        static const uint16_t kbd[10] = { 0x26, 0x28, 0x25, 0x27, 0x58, 0x5A, 0x43, 0x58, 0x5A, 0 };
+        ini_put_string(sect[0], "DeviceType0", "2", GAME_INI);
+        for (i = 0; i < 10; i++) {
+            snprintf(k, sizeof k, "key%03d", i);
+            snprintf(v, sizeof v, "%x", kbd[i]);
+            ini_put_string(sect[0], k, v, GAME_INI);
+        }
+    }
     if (ini_get_int(sect[0], "DeviceSelect", 0, GAME_INI) == 1)
         ini_put_string(sect[0], "DeviceSelect", "3", GAME_INI);
     {   /* player 2 keeps its choice too; none yet (or device 1): GAMEPAD */
@@ -541,6 +559,10 @@ static void close_menu(void)
     for (vk = 1; vk < 255; vk++) if (plat_key_down(vk)) s_swallow[vk] = 1;
     plat_joy(0, &j);
     s_joy_swallow = j.present ? j.buttons : 0;
+    if (s_controls_dirty) {   /* else the new keys work only from the next start */
+        s_controls_dirty = 0;
+        guest_call(IMGC(0x004070E0u), 0, NULL);
+    }
     if (s_pending_cmd && win_main()) win_post(win_main(), WM_COMMAND, s_pending_cmd, 0);
     s_pending_cmd = 0;
 }
@@ -587,6 +609,9 @@ static void change(const item_t *it, int dir)
         G16(at) = (uint16_t)d;
         snprintf(v, sizeof v, "%d", d);
         ini_put_string(s_dev_sect[it->arg], "DeviceSelect", v, GAME_INI);
+#if defined(_WIN32) && !defined(RALLY_CONSOLE)
+        if (it->arg == 0) s_auto_pad = 0;
+#endif
         /* the game's controller tables follow DeviceSelect only when built:
          * at start-up, and by the Change Control dialog's OK (0x408A8B) */
         guest_call(IMGC(0x004070E0u), 0, NULL);
@@ -686,7 +711,10 @@ static void pad_input(void)
     if (pov != prev_pov && pov >= 0) dir = pov;
     prev = b;
     prev_pov = pov;
-    if (s_capture >= 0) return;
+    if (s_capture >= 0) {                                  /* B / Back: no new key */
+        if (pr & 0x42) s_capture = -1;
+        return;
+    }
     if (!s_open && !s_want_open) {
         if ((pr & 0x40) && in_main_menu()) open_menu();
         return;
@@ -1140,8 +1168,18 @@ void menu_tick(void)
 #if defined(_WIN32) && !defined(RALLY_CONSOLE)
     /* pad 1's d-pad / START / X / Y send keys (plat_win.c) for player 1's
      * menus: not when pad 1 is player 2's (player 1 on the keyboard: 0x45B770),
-     * whose keys they would press; the options menu still takes them */
-    plat_pad_keys(menu_is_open() || G16(DEVICE_P1) != 0);
+     * whose keys they would press; the options menu still takes them, but
+     * not as the key CONTROLS waits for (X would be PAGE DOWN) */
+    if (s_auto_pad && !menu_is_open() && plat_pad_pressed() && (mode() == 1 || mode() == 10 || in_main_menu())) {
+        s_auto_pad = 0;                /* no choice yet: the controller pressed is player 1's */
+        if (G16(DEVICE_P1) == 0) {
+            G16(DEVICE_P1) = 3;
+            ini_put_string(s_dev_sect[0], "DeviceSelect", "3", GAME_INI);
+            guest_call(IMGC(0x004070E0u), 0, NULL);
+            rt_log("port: player 1 on the controller\n");
+        }
+    }
+    plat_pad_keys(s_capture < 0 && (menu_is_open() || s_auto_pad || G16(DEVICE_P1) != 0));
     {   /* player 2's pad (pad 1 with player 1 on the keyboard): START = Space */
         int d2 = G16(DEVICE_P1 + 2u);
         plat_pad_space(!menu_is_open() && (d2 == 1 || d2 == 3 || d2 == 4) ? (G16(DEVICE_P1) ? 1 : 0) : -1);

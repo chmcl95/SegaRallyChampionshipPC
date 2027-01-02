@@ -131,13 +131,17 @@ When it finishes, the output folder holds a `data\segarallychpc` folder.
 | Fullscreen | — | — | — | Alt+Enter |
 
 On Windows, every key can be changed in the options menu (CONTROLS page),
-where you can also pick an Xbox (XInput) controller.
+where you can also pick an Xbox (XInput) controller for each player
+(KEYBOARD, GAMEPAD or ANALOG PAD). With no choice made yet, player 1 is on the
+keyboard until a controller's button is pressed. A controller may be connected
+while the game is running.
 
 **1P vs 2P:** on the PS TV and the Xbox 360, player 2 uses the second
 controller.
 - **PS TV:** player 1 keeps the first controller.
 - **Xbox 360:** player 1 is the first controller that presses a button.
-- **Windows:** the game's own controller settings in `RALLY.INI` apply.
+- **Windows:** the same; with player 1 on KEYBOARD, the first controller is
+  player 2's.
 
 ## Saves and settings
 

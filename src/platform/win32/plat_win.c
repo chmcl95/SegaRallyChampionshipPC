@@ -180,12 +180,17 @@ static int script_key_down(int vk)
 }
 
 static int pad_key_down(int vk);
+static int s_enter_latched;           /* Alt+Enter took this Enter: not the game's until it is let go */
 
 int plat_has_focus(void) { return (s_wnd && GetForegroundWindow() == s_wnd) || s_nskeys > 0; }
 int plat_key_down(int vk)
 {
     if (script_key_down(vk)) return 1;
     if (!s_wnd || GetForegroundWindow() != s_wnd) return 0;
+    if (vk == VK_RETURN) {            /* Alt+Enter: full screen, not Start (Alt may be let go first) */
+        if (s_enter_latched && !(GetAsyncKeyState(VK_RETURN) & 0x8000)) s_enter_latched = 0;
+        if (s_enter_latched || (GetAsyncKeyState(VK_MENU) & 0x8000)) return pad_key_down(vk);
+    }
     return (GetAsyncKeyState(vk) & 0x8000) != 0 || pad_key_down(vk);
 }
 
@@ -240,15 +245,25 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) {   /* Alt+Enter: full screen <-> the last window size */
             if (!(lp & (1 << 30))) plat_window_set(s_win_mode == 4 ? s_win_last : 4, s_win_wide);
+            s_enter_latched = 1;
             return 0;
         }
         if (wp == VK_F4) { s_quit = 1; return 0; }
         key_push((int)wp, 1);
         return 0;   /* Alt alone would open the system menu and stall the game */
-    case WM_SYSKEYUP: key_push((int)wp, 0); return 0;
+    case WM_SYSKEYUP:
+        if (wp == VK_RETURN && s_enter_latched) { s_enter_latched = 0; return 0; }
+        key_push((int)wp, 0);
+        return 0;
     case WM_SYSCHAR: return 0;
-    case WM_KEYDOWN: key_push((int)wp, 1); return 0;
-    case WM_KEYUP: key_push((int)wp, 0); return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_RETURN && s_enter_latched) return 0;   /* the Alt+Enter's, Alt let go first */
+        key_push((int)wp, 1);
+        return 0;
+    case WM_KEYUP:
+        if (wp == VK_RETURN && s_enter_latched) { s_enter_latched = 0; return 0; }
+        key_push((int)wp, 0);
+        return 0;
     case WM_SYSCOMMAND: if ((wp & 0xFFF0) == SC_KEYMENU) return 0; break;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT && s_win_mode == 4) { SetCursor(NULL); return TRUE; }
@@ -363,6 +378,7 @@ static void debug_shot(void)
 
 void plat_swap(void) { debug_shot(); SwapBuffers(s_dc); }
 
+static void xinput_poll(void);
 static void pad_keys(void);
 
 int plat_pump(void)
@@ -373,6 +389,7 @@ int plat_pump(void)
         DispatchMessageA(&m);
     }
     script_keys();
+    xinput_poll();
     pad_keys();
     return !s_quit;
 }
@@ -387,8 +404,13 @@ int plat_pump(void)
  * and, for the records screens, Y = Page Up, X = Page Down. Driving goes
  * through the game's pad table (port.c console_pad_table: key010..key019 of
  * RALLY.INI); the keys are for the screens that read only keys (the attract
- * demo and the title take START as Enter). Controller 1 (XInput slot 0)
- * sends the keys. */
+ * demo and the title take START as Enter). Joystick 1's controller sends the
+ * keys.
+ *
+ * Read once a pump into s_xpad; an empty slot is looked at again only every
+ * second or so (XInputGetState on an empty slot is slow). Joystick 1 is the
+ * first controller pressed, in any slot (as player 1 on the Xbox 360),
+ * joystick 2 the next one connected. */
 #define XB_DPAD_UP 0x0001
 #define XB_DPAD_DOWN 0x0002
 #define XB_DPAD_LEFT 0x0004
@@ -407,25 +429,70 @@ typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } XPad;
 typedef struct { DWORD packet; XPad pad; } XState;
 typedef DWORD (WINAPI *XGetStateFn)(DWORD, XState *);
 static XGetStateFn s_xget;
-static int s_xinit;
+static int s_xinit, s_xon[4], s_first = -1;   /* s_first: joystick 1's slot */
+static XState s_xpad[4];
+static uint64_t s_xprobe[4], s_first_gone;
 
-static int xpad_get(int index, XState *st)
+static void xinput_poll(void)
 {
+    uint64_t now = plat_time_us();
+    int i;
     if (!s_xinit) {
         static const char *const dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
-        int i;
         s_xinit = 1;
         for (i = 0; i < 3 && !s_xget; i++) {
             HMODULE m = LoadLibraryA(dlls[i]);
             if (m) s_xget = (XGetStateFn)GetProcAddress(m, "XInputGetState");
         }
+        if (!s_xget) rt_log("plat: no XInput: controllers not read\n");
     }
-    if (!s_xget || index < 0 || index > 3 || s_xget((DWORD)index, st) != 0) {
+    if (!s_xget) return;
+    for (i = 0; i < 4; i++) {
+        int on;
+        if (!s_xon[i] && now < s_xprobe[i]) continue;
+        on = s_xget((DWORD)i, &s_xpad[i]) == ERROR_SUCCESS;
+        if (!on) {
+            memset(&s_xpad[i], 0, sizeof s_xpad[i]);
+            s_xprobe[i] = now + 1000000u + 250000u * (unsigned)i;
+        }
+        if (on != s_xon[i]) rt_log("plat: controller %d %s\n", i + 1, on ? "connected" : "disconnected");
+        s_xon[i] = on;
+    }
+    /* joystick 1's controller gone: its place is kept 5 s (a wireless
+     * drop-out), so that player 2's does not take it over in 1P vs 2P */
+    if (s_first >= 0 && !s_xon[s_first]) {
+        if (!s_first_gone) s_first_gone = now | 1;
+        else if (now - s_first_gone > 5000000u) { s_first = -1; s_first_gone = 0; }
+    } else s_first_gone = 0;
+    if (s_first < 0 && s_wnd && GetForegroundWindow() == s_wnd)
+        for (i = 0; i < 4; i++)
+            if (s_xpad[i].pad.buttons || s_xpad[i].pad.lt > XB_TRIGGER || s_xpad[i].pad.rt > XB_TRIGGER) {
+                s_first = i;
+                rt_log("plat: controller %d is joystick 1\n", i + 1);
+                break;
+            }
+}
+
+/* the controller read as joystick index (0 / 1); 0: none */
+static int xpad_get(int index, XState *st)
+{
+    int i, slot = s_first;
+    if (!s_xinit) xinput_poll();
+    for (i = 0; i < 4 && slot < 0; i++) if (s_xon[i]) slot = i;
+    if (index == 1) {
+        int first = slot;
+        slot = -1;
+        for (i = 0; i < 4 && slot < 0; i++) if (s_xon[i] && i != first) slot = i;
+    }
+    if (index < 0 || index > 1 || slot < 0 || !s_xon[slot]) {
         memset(st, 0, sizeof *st);
         return 0;
     }
+    *st = s_xpad[slot];
     return 1;
 }
+
+int plat_pad_pressed(void) { return s_first >= 0; }
 
 /* the keys a button stands for (Windows virtual-key codes); a button that
  * also sent a driving key would do two things at once */
@@ -439,7 +506,15 @@ static WORD s_pad_keys_held;
 static int s_pad_keys_on = 1;
 static int s_space_pad = -1, s_space_held;
 
-void plat_pad_keys(int on) { s_pad_keys_on = on; }
+void plat_pad_keys(int on)
+{
+    if (on && !s_pad_keys_on) {       /* buttons held as the keys come back send no key down */
+        XState st;
+        xpad_get(0, &st);
+        s_pad_keys_held = st.pad.buttons;
+    }
+    s_pad_keys_on = on;
+}
 void plat_pad_space(int index) { s_space_pad = index; }
 
 static void pad_keys(void)
@@ -490,8 +565,12 @@ void plat_joy(int index, PlatJoy *j)
     int i, lx, ly;
     memset(j, 0, sizeof *j);
     j->pov = -1;
-    if (!xpad_get(index, &st)) return;
+    if (index < 0 || index > 1) return;
+    /* always there, centred without a controller: the game looks for its
+     * joysticks only once, at start (0x45B370), and would never read one
+     * connected later */
     j->present = 1;
+    if (!xpad_get(index, &st)) return;
     b = st.pad.buttons;
     lx = stick(st.pad.lx);
     ly = -stick(st.pad.ly);
@@ -611,6 +690,9 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
             rt_log("  #%d 0x%08llx\n", i, sf.AddrPC.Offset);
         }
     }
+    if (!GetConsoleWindow())   /* a window program: the window would just vanish */
+        MessageBoxA(NULL, "The game stopped with an error.\n\nThe details are in rally_log.txt, in the game folder.",
+                    "Sega Rally Championship", MB_OK | MB_ICONERROR);
     ExitProcess(3);
     return EXCEPTION_EXECUTE_HANDLER;
 }
